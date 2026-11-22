@@ -1023,7 +1023,7 @@ print(data["passwords"][0]["password"], data["meta"]["entropyBits"])`
               <TabsTrigger value="curl" className="text-xs">cURL</TabsTrigger>
               <TabsTrigger value="js" className="text-xs">JavaScript</TabsTrigger>
               <TabsTrigger value="python" className="text-xs">Python</TabsTrigger>
-              <TabsTrigger value="response" className="text-xs">Son Yanıt</TabsTrigger>
+              <TabsTrigger value="response" className="text-xs">Yanıt</TabsTrigger>
             </TabsList>
 
             <TabsContent value="curl" className="mt-3 relative">
