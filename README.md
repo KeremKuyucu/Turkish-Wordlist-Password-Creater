@@ -138,3 +138,4 @@ curl -X POST http://localhost:3000/api/generate-password \
 | 9 harfli | 2.670 |
 | 10 harfli | 2.063 |
 | **Toplam** | **20.344** |
+
