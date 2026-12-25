@@ -13,12 +13,18 @@ const TURKISH_CHAR_MAP: Record<string, string> = {
   ö: "o",
   ş: "s",
   ü: "u",
+  â: "a",
+  î: "i",
+  û: "u",
   Ç: "C",
   Ğ: "G",
   İ: "I",
   Ö: "O",
   Ş: "S",
   Ü: "U",
+  Â: "A",
+  Î: "I",
+  Û: "U",
 }
 
 const generatePasswordSchema = z.object({
@@ -58,10 +64,11 @@ interface GeneratedPasswordItem {
 }
 
 // Module-level cache so word lists are only read from disk once per server lifecycle
-const wordListCache = new Map<number, string[]>()
+const wordListCache = new Map<string, string[]>()
 
-async function getWordsFromFile(length: number): Promise<string[]> {
-  const cached = wordListCache.get(length)
+async function getWordsFromFile(length: number, excludeTurkishChars = false): Promise<string[]> {
+  const cacheKey = `${length}:${excludeTurkishChars ? "ascii" : "tr"}`
+  const cached = wordListCache.get(cacheKey)
   if (cached) {
     return cached
   }
@@ -69,15 +76,17 @@ async function getWordsFromFile(length: number): Promise<string[]> {
   try {
     const filePath = path.join(process.cwd(), "public", "word-lists", `${length}-harfli-kelimeler.txt`)
     const fileContent = await fs.readFile(filePath, "utf-8")
-    const words = Array.from(
-      new Set(
-        fileContent
-          .split(/\r?\n/)
-          .map((word) => word.trim())
-          .filter((word) => word.length > 0),
-      ),
-    )
-    wordListCache.set(length, words)
+    const rawWords = fileContent
+      .split(/\r?\n/)
+      .map((word) => word.trim())
+      .filter((word) => word.length > 0)
+
+    const processedWords = excludeTurkishChars
+      ? rawWords.map((word) => transliterateTurkish(word)).filter((word) => word.length > 0)
+      : rawWords
+
+    const words = Array.from(new Set(processedWords))
+    wordListCache.set(cacheKey, words)
     return words
   } catch (error) {
     console.error(`Error reading file for ${length} letter words:`, error)
@@ -86,17 +95,23 @@ async function getWordsFromFile(length: number): Promise<string[]> {
 }
 
 function transliterateTurkish(text: string): string {
-  return text.replace(/[çğıöşüÇĞİÖŞÜ]/g, (char) => TURKISH_CHAR_MAP[char] ?? char)
+  return text
+    .replace(/[çğıöşüâîûÇĞİÖŞÜÂÎÛ]/g, (char) => TURKISH_CHAR_MAP[char] ?? char)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7E]/g, "")
 }
 
-function applyCapitalization(word: string, mode: CapitalizeMode): string {
+function applyCapitalization(word: string, mode: CapitalizeMode, excludeTurkishChars: boolean): string {
   if (mode === "none") return word
-  if (mode === "all") return word.toLocaleUpperCase("tr-TR")
+  const toUpper = (s: string) => (excludeTurkishChars ? s.toUpperCase() : s.toLocaleUpperCase("tr-TR"))
+
+  if (mode === "all") return toUpper(word)
   if (mode === "first") {
     if (word.length === 0) return word
-    return word[0].toLocaleUpperCase("tr-TR") + word.slice(1)
+    return toUpper(word[0]) + word.slice(1)
   }
-  return randomInt(0, 2) === 1 ? word[0].toLocaleUpperCase("tr-TR") + word.slice(1) : word
+  return randomInt(0, 2) === 1 ? toUpper(word[0]) + word.slice(1) : word
 }
 
 function pickFromBuckets(
@@ -122,14 +137,34 @@ function pickFromBuckets(
     }
   }
 
+  if (!allowDuplicates && usedWords.size < totalPoolSize) {
+    const unusedWords: string[] = []
+    for (const bucket of buckets) {
+      for (const word of bucket) {
+        if (!usedWords.has(word)) {
+          unusedWords.push(word)
+        }
+      }
+    }
+    if (unusedWords.length > 0) {
+      const selected = unusedWords[randomInt(0, unusedWords.length)]
+      usedWords.add(selected)
+      return selected
+    }
+  }
+
   let targetIndex = randomInt(0, totalPoolSize)
   for (const bucket of buckets) {
     if (targetIndex < bucket.length) {
-      return bucket[targetIndex]
+      const selected = bucket[targetIndex]
+      usedWords.add(selected)
+      return selected
     }
     targetIndex -= bucket.length
   }
-  return buckets[0][0]
+  const fallback = buckets[0][0]
+  usedWords.add(fallback)
+  return fallback
 }
 
 function calculateEntropyBits(
@@ -226,7 +261,7 @@ export async function POST(request: NextRequest) {
     let poolSize = 0
 
     for (const length of uniqueLengths) {
-      const words = await getWordsFromFile(length)
+      const words = await getWordsFromFile(length, excludeTurkishChars)
       if (words.length === 0) {
         return NextResponse.json({ error: `${length} harfli kelimeler bulunamadı` }, { status: 404 })
       }
@@ -253,10 +288,10 @@ export async function POST(request: NextRequest) {
 
       for (let i = 0; i < wordCount; i++) {
         let word = pickFromBuckets(buckets, poolSize, usedWords, allowDuplicates)
+        word = applyCapitalization(word, capitalize, excludeTurkishChars)
         if (excludeTurkishChars) {
           word = transliterateTurkish(word)
         }
-        word = applyCapitalization(word, capitalize)
         selectedWords.push(word)
       }
 
@@ -284,26 +319,31 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    return NextResponse.json({
-      passwords,
-      meta: {
-        count: passwords.length,
-        wordCount,
-        separator,
-        poolSize,
-        entropyBits,
-        strength,
-        crackTimeEstimate,
-        options: {
-          wordLengths: uniqueLengths,
-          capitalize,
-          includeNumber,
-          includeSymbol,
-          excludeTurkishChars,
-          allowDuplicates,
+    return NextResponse.json(
+      {
+        passwords,
+        meta: {
+          count: passwords.length,
+          wordCount,
+          separator,
+          poolSize,
+          entropyBits,
+          strength,
+          crackTimeEstimate,
+          options: {
+            wordLengths: uniqueLengths,
+            capitalize,
+            includeNumber,
+            includeSymbol,
+            excludeTurkishChars,
+            allowDuplicates,
+          },
         },
       },
-    })
+      {
+        headers: { "Cache-Control": "no-store" },
+      },
+    )
   } catch (error) {
     console.error("Password generation error:", error)
     return NextResponse.json({ error: "Şifre oluşturulurken bir hata oluştu" }, { status: 500 })

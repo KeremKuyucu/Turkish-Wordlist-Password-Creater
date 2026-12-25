@@ -1,9 +1,12 @@
 import type { Metadata } from "next"
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google"
+import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google"
+import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/toaster"
 import "./globals.css"
 
-const plusJakarta = Plus_Jakarta_Sans({
+// Tırnaklı I ve İ, l ile karışmıyor: elle yazılan parolalar için önemli.
+const plexSans = IBM_Plex_Sans({
+  weight: ["400", "700"],
   subsets: ["latin", "latin-ext"],
   variable: "--font-sans",
   display: "swap",
@@ -28,10 +31,12 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="tr" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
-      <body className="min-h-screen bg-background font-sans text-foreground antialiased selection:bg-emerald-500/20 selection:text-emerald-900 dark:selection:text-emerald-200">
-        {children}
-        <Toaster />
+    <html lang="tr" className={`${plexSans.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+      <body className="min-h-screen bg-background font-sans text-foreground antialiased selection:bg-turkuaz selection:text-[#0d1a4a]">
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {children}
+          <Toaster />
+        </ThemeProvider>
       </body>
     </html>
   )
