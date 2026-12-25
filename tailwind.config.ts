@@ -50,6 +50,9 @@ const config: Config = {
   			border: 'hsl(var(--border))',
   			input: 'hsl(var(--input))',
   			ring: 'hsl(var(--ring))',
+  			kobalt: 'hsl(var(--kobalt) / <alpha-value>)',
+  			turkuaz: 'hsl(var(--turkuaz) / <alpha-value>)',
+  			mercan: 'hsl(var(--mercan) / <alpha-value>)',
   			chart: {
   				'1': 'hsl(var(--chart-1))',
   				'2': 'hsl(var(--chart-2))',

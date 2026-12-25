@@ -1,32 +1,26 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { Check, Copy, Moon, RefreshCw, Sun } from "lucide-react"
+import { useTheme } from "next-themes"
 import { Switch } from "@/components/ui/switch"
-import { Slider } from "@/components/ui/slider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Copy,
-  Check,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  History,
-  Trash2,
-  Terminal,
-  Sun,
-  Moon,
-  Minus,
-  Plus,
-  Eye,
-  EyeOff,
-  Lock,
-} from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { cn } from "@/lib/utils"
 
 type CapitalizeMode = "none" | "first" | "all" | "random"
+
+interface Settings {
+  wordCount: number
+  wordLengths: number[]
+  separator: string
+  count: number
+  capitalize: CapitalizeMode
+  includeNumber: boolean
+  includeSymbol: boolean
+  excludeTurkishChars: boolean
+  allowDuplicates: boolean
+}
 
 interface GeneratedPasswordItem {
   password: string
@@ -47,14 +41,7 @@ interface ApiPasswordResponse {
     entropyBits: number
     strength: "Zayıf" | "Orta" | "Güçlü" | "Çok Güçlü"
     crackTimeEstimate: string
-    options: {
-      wordLengths: number[]
-      capitalize: CapitalizeMode
-      includeNumber: boolean
-      includeSymbol: boolean
-      excludeTurkishChars: boolean
-      allowDuplicates: boolean
-    }
+    options: Omit<Settings, "wordCount" | "separator" | "count">
   }
 }
 
@@ -62,1020 +49,884 @@ interface HistoryEntry {
   id: string
   password: string
   entropyBits: number
-  strength: string
   createdAt: string
 }
 
 const AVAILABLE_LENGTHS = [3, 4, 5, 6, 7, 8, 9, 10]
+const HISTORY_LIMIT = 12
 
-const SEPARATOR_PRESETS = [
-  { label: "-", value: "-" },
-  { label: ".", value: "." },
-  { label: "_", value: "_" },
-  { label: "/", value: "/" },
+const DEFAULT_SETTINGS: Settings = {
+  wordCount: 4,
+  wordLengths: [5, 6, 7],
+  separator: "-",
+  count: 1,
+  capitalize: "first",
+  includeNumber: true,
+  includeSymbol: false,
+  excludeTurkishChars: false,
+  allowDuplicates: false,
+}
+
+const LENGTH_SHORTCUTS = [
+  { label: "Kısa", value: [3, 4] },
+  { label: "Dengeli", value: [5, 6, 7] },
+  { label: "Tümü", value: AVAILABLE_LENGTHS },
+]
+
+const SEPARATORS = [
+  { label: "-", value: "-", title: "Tire" },
+  { label: ".", value: ".", title: "Nokta" },
+  { label: "_", value: "_", title: "Alt çizgi" },
+  { label: "/", value: "/", title: "Eğik çizgi" },
   { label: "Boşluk", value: " " },
   { label: "Yok", value: "" },
 ]
 
-const CAPITALIZE_OPTIONS: { value: CapitalizeMode; label: string }[] = [
+const CAPITALIZE_OPTIONS: Option<CapitalizeMode>[] = [
   { value: "none", label: "küçük" },
   { value: "first", label: "Baş Harf" },
   { value: "all", label: "BÜYÜK" },
   { value: "random", label: "Rastgele" },
 ]
 
-export default function PasswordGenerator() {
-  // Configuration state
-  const [wordCount, setWordCount] = useState(4)
-  const [separator, setSeparator] = useState("-")
-  const [selectedLengths, setSelectedLengths] = useState<number[]>([5, 6, 7])
-  const [batchCount, setBatchCount] = useState(1)
-  const [capitalize, setCapitalize] = useState<CapitalizeMode>("first")
-  const [includeNumber, setIncludeNumber] = useState(true)
-  const [includeSymbol, setIncludeSymbol] = useState(false)
-  const [excludeTurkishChars, setExcludeTurkishChars] = useState(false)
-  const [allowDuplicates, setAllowDuplicates] = useState(false)
+const PRESETS: { name: string; note: string; settings: Partial<Settings> }[] = [
+  {
+    name: "Akılda kalıcı",
+    note: "3 kısa kelime",
+    settings: {
+      wordCount: 3,
+      wordLengths: [4, 5, 6],
+      separator: "-",
+      capitalize: "first",
+      includeNumber: false,
+      includeSymbol: false,
+      excludeTurkishChars: false,
+    },
+  },
+  {
+    name: "Günlük",
+    note: "4 kelime ve rakam",
+    settings: {
+      wordCount: 4,
+      wordLengths: [5, 6, 7],
+      separator: "-",
+      capitalize: "first",
+      includeNumber: true,
+      includeSymbol: false,
+      excludeTurkishChars: false,
+    },
+  },
+  {
+    name: "En güçlü",
+    note: "6 kelime, rakam ve sembol",
+    settings: {
+      wordCount: 6,
+      wordLengths: [5, 6, 7, 8, 9],
+      separator: ".",
+      capitalize: "random",
+      includeNumber: true,
+      includeSymbol: true,
+      excludeTurkishChars: false,
+    },
+  },
+  {
+    name: "İngilizce klavye",
+    note: "ç, ğ, ş gibi harfler olmadan",
+    settings: {
+      wordCount: 4,
+      wordLengths: [4, 5, 6, 7],
+      separator: "_",
+      capitalize: "first",
+      includeNumber: true,
+      includeSymbol: false,
+      excludeTurkishChars: true,
+    },
+  },
+]
 
-  // UI state
+// API'deki güç eşikleriyle aynı (route.ts, getStrengthLabel)
+const STRENGTH_ZONES = [
+  { label: "Zayıf", from: 0, to: 38 },
+  { label: "Orta", from: 38, to: 55 },
+  { label: "Güçlü", from: 55, to: 75 },
+  { label: "Çok güçlü", from: 75, to: 110 },
+]
+
+const formatNumber = (n: number) => n.toLocaleString("tr-TR")
+
+const matchesPreset = (settings: Settings, preset: Partial<Settings>) =>
+  (Object.keys(preset) as (keyof Settings)[]).every((key) => String(settings[key]) === String(preset[key]))
+
+/** Parolayı, satır sonunda bölünmeyecek parçalara ayırır: "Kelime-", "Kelime-", "78!" */
+function toChunks(item: GeneratedPasswordItem, separator: string) {
+  const chunks: { text: string; tail: string; kind: "word" | "extra" }[] = item.words.map((word, i) => ({
+    text: word,
+    tail: i < item.words.length - 1 || item.addedNumber ? separator : "",
+    kind: "word",
+  }))
+  const extra = `${item.addedNumber ?? ""}${item.addedSymbol ?? ""}`
+  if (extra) chunks.push({ text: extra, tail: "", kind: "extra" })
+  return chunks
+}
+
+/** Punto, parola uzadıkça küçülür ve en uzun kelime satıra her zaman sığar. */
+function passwordFontSize(item: GeneratedPasswordItem, separator: string, capitalize: CapitalizeMode) {
+  const n = item.totalLength
+  const byLength = n <= 24 ? 18 : n <= 36 ? 15 : n <= 56 ? 12 : n <= 85 ? 9.5 : 7.5
+  const longest = Math.max(...toChunks(item, separator).map((c) => c.text.length + c.tail.length))
+  const byWidth = 100 / (longest * (capitalize === "all" ? 0.76 : 0.62))
+  return `min(${byLength}cqi, ${byWidth.toFixed(2)}cqi, var(--password-max))`
+}
+
+export default function PasswordGenerator() {
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
+  const [customSeparator, setCustomSeparator] = useState("")
+
   const [response, setResponse] = useState<ApiPasswordResponse | null>(null)
   const [wordCountsByLength, setWordCountsByLength] = useState<Record<number, number>>({})
   const [isLoading, setIsLoading] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
-  const [showPlainText, setShowPlainText] = useState(false)
   const [history, setHistory] = useState<HistoryEntry[]>([])
-  const [isDark, setIsDark] = useState(false)
+  const [origin, setOrigin] = useState("")
+  const [actionsVisible, setActionsVisible] = useState(true)
+
+  const requestRef = useRef<AbortController | null>(null)
+  const hasStarted = useRef(false)
+  const actionsRef = useRef<HTMLDivElement>(null)
 
   const { toast } = useToast()
+  const { resolvedTheme, setTheme } = useTheme()
 
-  // Sync dark mode class on <html>
-  useEffect(() => {
-    const root = document.documentElement
-    if (isDark) {
-      root.classList.add("dark")
-    } else {
-      root.classList.remove("dark")
-    }
-  }, [isDark])
+  const update = (patch: Partial<Settings>) => setSettings((prev) => ({ ...prev, ...patch }))
 
-  // Fetch word list stats on mount
   useEffect(() => {
+    setOrigin(window.location.origin)
     fetch("/api/generate-password")
       .then((res) => res.json())
-      .then((data) => {
-        if (data?.wordCountsByLength) {
-          setWordCountsByLength(data.wordCountsByLength)
-        }
-      })
+      .then((data) => data?.wordCountsByLength && setWordCountsByLength(data.wordCountsByLength))
       .catch(() => {
-        // Non-fatal
+        // Sayılar yalnızca bilgi amaçlı, onlarsız da çalışır
       })
   }, [])
 
-  const generatePassword = useCallback(
-    async (overrides?: Partial<{
-      wordCount: number
-      wordLengths: number[]
-      separator: string
-      count: number
-      capitalize: CapitalizeMode
-      includeNumber: boolean
-      includeSymbol: boolean
-      excludeTurkishChars: boolean
-      allowDuplicates: boolean
-    }>) => {
-      const lengthsToUse = overrides?.wordLengths ?? selectedLengths
-      if (lengthsToUse.length === 0) {
-        toast({
-          title: "Uzunluk Seçilmedi",
-          description: "En az bir kelime uzunluğu seçmelisiniz.",
-          variant: "destructive",
-        })
-        return
-      }
-
+  const generate = useCallback(
+    async (current: Settings) => {
+      // Yalnızca en son isteğin yanıtı ekrana yazılsın
+      requestRef.current?.abort()
+      const controller = new AbortController()
+      requestRef.current = controller
       setIsLoading(true)
-      try {
-        const payload = {
-          wordCount: overrides?.wordCount ?? wordCount,
-          wordLengths: lengthsToUse,
-          separator: overrides?.separator ?? separator,
-          count: overrides?.count ?? batchCount,
-          capitalize: overrides?.capitalize ?? capitalize,
-          includeNumber: overrides?.includeNumber ?? includeNumber,
-          includeSymbol: overrides?.includeSymbol ?? includeSymbol,
-          excludeTurkishChars: overrides?.excludeTurkishChars ?? excludeTurkishChars,
-          allowDuplicates: overrides?.allowDuplicates ?? allowDuplicates,
-        }
 
+      try {
         const res = await fetch("/api/generate-password", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(current),
+          signal: controller.signal,
         })
-
         if (!res.ok) {
-          const err = await res.json()
-          throw new Error(err.error || "Şifre oluşturulamadı")
+          const err = await res.json().catch(() => null)
+          throw new Error(err?.error || "Parola oluşturulamadı")
         }
 
         const data: ApiPasswordResponse = await res.json()
+        if (controller.signal.aborted) return
         setResponse(data)
 
         const first = data.passwords[0]
         if (first) {
-          // Add primary password to in-memory session history
-          setHistory((prev) => {
-            const newEntry: HistoryEntry = {
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              password: first.password,
-              entropyBits: data.meta.entropyBits,
-              strength: data.meta.strength,
-              createdAt: new Date().toLocaleTimeString("tr-TR", {
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-              }),
-            }
-            return [newEntry, ...prev].slice(0, 12)
-          })
+          const entry: HistoryEntry = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            password: first.password,
+            entropyBits: data.meta.entropyBits,
+            createdAt: new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }),
+          }
+          // İlk kayıt ekrandaki paroladır, listede ondan öncekiler gösterilir
+          setHistory((prev) => [entry, ...prev].slice(0, HISTORY_LIMIT + 1))
         }
       } catch (error) {
+        if (controller.signal.aborted) return
         toast({
-          title: "Hata",
-          description: error instanceof Error ? error.message : "Bir hata oluştu",
+          title: "Parola oluşturulamadı",
+          description: error instanceof Error ? error.message : "Bağlantınızı kontrol edip yeniden deneyin.",
           variant: "destructive",
         })
       } finally {
-        setIsLoading(false)
+        if (requestRef.current === controller) setIsLoading(false)
       }
     },
-    [
-      wordCount,
-      selectedLengths,
-      separator,
-      batchCount,
-      capitalize,
-      includeNumber,
-      includeSymbol,
-      excludeTurkishChars,
-      allowDuplicates,
-      toast,
-    ],
+    [toast],
   )
 
-  // Generate initial password on mount
+  // Her ayar değişikliği parolayı yeniler, böylece ekrandaki sonuç ayarlarla hep uyuşur
   useEffect(() => {
-    generatePassword()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const timer = setTimeout(() => generate(settings), hasStarted.current ? 150 : 0)
+    hasStarted.current = true
+    return () => clearTimeout(timer)
+  }, [settings, generate])
+
+  // Mobilde kopyala/yenile düğmeleri ekrandan çıkınca alttaki çubuk görünür
+  useEffect(() => {
+    const el = actionsRef.current
+    if (!el) return
+    const observer = new IntersectionObserver(([entry]) => setActionsVisible(entry.isIntersecting))
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [])
 
-  const copyText = async (text: string, key: string, label = "Panoya kopyalandı") => {
+  const copyText = async (text: string, key: string) => {
     try {
       await navigator.clipboard.writeText(text)
       setCopiedKey(key)
       setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800)
-      toast({
-        title: "Kopyalandı",
-        description: label,
-      })
     } catch {
       toast({
-        title: "Kopyalama Başarısız",
-        description: "Tarayıcı pano erişimine izin vermedi.",
+        title: "Kopyalanamadı",
+        description: "Tarayıcı pano erişimine izin vermedi. Parolayı seçip elle kopyalayabilirsiniz.",
         variant: "destructive",
       })
     }
   }
 
   const toggleLength = (len: number) => {
-    setSelectedLengths((prev) => {
-      if (prev.includes(len)) {
-        if (prev.length === 1) return prev // keep at least one selected
-        return prev.filter((l) => l !== len)
-      }
-      return [...prev, len].sort((a, b) => a - b)
-    })
-  }
-
-  const applyPreset = (preset: "memorable" | "balanced" | "maximum" | "ascii") => {
-    if (preset === "memorable") {
-      const next = {
-        wordCount: 3,
-        wordLengths: [4, 5, 6],
-        separator: "-",
-        capitalize: "first" as CapitalizeMode,
-        includeNumber: false,
-        includeSymbol: false,
-        excludeTurkishChars: false,
-      }
-      setWordCount(next.wordCount)
-      setSelectedLengths(next.wordLengths)
-      setSeparator(next.separator)
-      setCapitalize(next.capitalize)
-      setIncludeNumber(next.includeNumber)
-      setIncludeSymbol(next.includeSymbol)
-      setExcludeTurkishChars(next.excludeTurkishChars)
-      generatePassword(next)
-    } else if (preset === "balanced") {
-      const next = {
-        wordCount: 4,
-        wordLengths: [5, 6, 7],
-        separator: "-",
-        capitalize: "first" as CapitalizeMode,
-        includeNumber: true,
-        includeSymbol: false,
-        excludeTurkishChars: false,
-      }
-      setWordCount(next.wordCount)
-      setSelectedLengths(next.wordLengths)
-      setSeparator(next.separator)
-      setCapitalize(next.capitalize)
-      setIncludeNumber(next.includeNumber)
-      setIncludeSymbol(next.includeSymbol)
-      setExcludeTurkishChars(next.excludeTurkishChars)
-      generatePassword(next)
-    } else if (preset === "maximum") {
-      const next = {
-        wordCount: 6,
-        wordLengths: [5, 6, 7, 8, 9],
-        separator: ".",
-        capitalize: "random" as CapitalizeMode,
-        includeNumber: true,
-        includeSymbol: true,
-        excludeTurkishChars: false,
-      }
-      setWordCount(next.wordCount)
-      setSelectedLengths(next.wordLengths)
-      setSeparator(next.separator)
-      setCapitalize(next.capitalize)
-      setIncludeNumber(next.includeNumber)
-      setIncludeSymbol(next.includeSymbol)
-      setExcludeTurkishChars(next.excludeTurkishChars)
-      generatePassword(next)
-    } else if (preset === "ascii") {
-      const next = {
-        wordCount: 4,
-        wordLengths: [4, 5, 6, 7],
-        separator: "_",
-        capitalize: "first" as CapitalizeMode,
-        includeNumber: true,
-        includeSymbol: false,
-        excludeTurkishChars: true,
-      }
-      setWordCount(next.wordCount)
-      setSelectedLengths(next.wordLengths)
-      setSeparator(next.separator)
-      setCapitalize(next.capitalize)
-      setIncludeNumber(next.includeNumber)
-      setIncludeSymbol(next.includeSymbol)
-      setExcludeTurkishChars(next.excludeTurkishChars)
-      generatePassword(next)
+    const { wordLengths } = settings
+    if (!wordLengths.includes(len)) {
+      update({ wordLengths: [...wordLengths, len].sort((a, b) => a - b) })
+    } else if (wordLengths.length > 1) {
+      update({ wordLengths: wordLengths.filter((l) => l !== len) })
     }
   }
 
-  const getStrengthMeta = (strength?: string) => {
-    switch (strength) {
-      case "Çok Güçlü":
-        return { segments: 4, barColor: "bg-emerald-600 dark:bg-emerald-500", textColor: "text-emerald-700 dark:text-emerald-400" }
-      case "Güçlü":
-        return { segments: 3, barColor: "bg-teal-600 dark:bg-teal-500", textColor: "text-teal-700 dark:text-teal-400" }
-      case "Orta":
-        return { segments: 2, barColor: "bg-amber-500", textColor: "text-amber-700 dark:text-amber-400" }
-      default:
-        return { segments: 1, barColor: "bg-rose-500", textColor: "text-rose-700 dark:text-rose-400" }
-    }
-  }
-
-  const primaryPassword = response?.passwords[0]
+  const primary = response?.passwords[0]
+  const extras = response?.passwords.slice(1) ?? []
   const meta = response?.meta
-  const currentPoolSize = selectedLengths.reduce((acc, len) => acc + (wordCountsByLength[len] ?? 0), 0)
-  const strengthMeta = getStrengthMeta(meta?.strength)
+  const previous = history.slice(1)
 
-  const apiRequestPayload = {
-    wordCount,
-    wordLengths: selectedLengths,
-    separator,
-    ...(batchCount > 1 ? { count: batchCount } : {}),
-    capitalize,
-    includeNumber,
-    includeSymbol,
-    excludeTurkishChars,
-    ...(allowDuplicates ? { allowDuplicates: true } : {}),
-  }
+  const totalWords = Object.values(wordCountsByLength).reduce((a, b) => a + b, 0)
+  const selectedWords = settings.wordLengths.reduce((sum, len) => sum + (wordCountsByLength[len] ?? 0), 0)
+  const largestList = Math.max(1, ...Object.values(wordCountsByLength))
 
-  const curlSnippet = `curl -X POST https://siteniz.com/api/generate-password \\
-  -H "Content-Type: application/json" \\
-  -d '${JSON.stringify(apiRequestPayload)}'`
-
-  const jsSnippet = `const res = await fetch("/api/generate-password", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(${JSON.stringify(apiRequestPayload, null, 2)}),
-});
-const { passwords, meta } = await res.json();
-console.log(passwords[0].password, meta.entropyBits);`
-
-  const pythonSnippet = `import requests
-
-res = requests.post(
-    "https://siteniz.com/api/generate-password",
-    json=${JSON.stringify(apiRequestPayload, null, 4)
-      .replace(/true/g, "True")
-      .replace(/false/g, "False")}
-)
-data = res.json()
-print(data["passwords"][0]["password"], data["meta"]["entropyBits"])`
+  const snippets = buildSnippets(settings, origin, response)
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Top Bar */}
-      <header className="border-b border-border bg-card/80 backdrop-blur-sm sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
-              <Lock className="h-4 w-4" />
-            </div>
-            <div>
-              <h1 className="text-sm sm:text-base font-semibold tracking-tight leading-none">
-                Türkçe Parola Üretici
-              </h1>
-              <p className="text-xs text-muted-foreground hidden sm:block mt-0.5">
-                20.344 kelimelik kriptografik parola & API aracı
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => document.getElementById("api-docs")?.scrollIntoView({ behavior: "smooth" })}
-            >
-              <Terminal className="h-3.5 w-3.5 mr-1.5" />
+    <div className="lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      {/* Sonuç */}
+      <div className="flex flex-col gap-8 bg-kobalt px-5 py-5 text-white sm:px-8 lg:sticky lg:top-0 lg:h-dvh lg:gap-6 lg:overflow-y-auto lg:px-10 lg:py-8">
+        <header className="flex items-center justify-between gap-4">
+          <h1 className="font-bold">Türkçe Parola Üretici</h1>
+          <div className="-mr-2 flex items-center">
+            <a href="#api" className={cn(onKobalt, "press rounded-md px-3 py-2 hover:bg-white/10")}>
               API
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => setIsDark((prev) => !prev)}
-              aria-label="Temayı değiştir"
+            </a>
+            <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              aria-label="Açık/koyu temayı değiştir"
+              className={cn(onKobalt, "press grid size-10 place-items-center rounded-md hover:bg-white/10")}
             >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+              <Moon className="size-[18px] dark:hidden" />
+              <Sun className="hidden size-[18px] dark:block" />
+            </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {/* Hero Password Stage */}
-        <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-          <div className="p-5 sm:p-7 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className={`h-4 w-4 ${strengthMeta.textColor}`} />
-                <span className={`text-sm font-semibold ${strengthMeta.textColor}`}>
-                  {meta?.strength ?? "Hesaplanıyor..."}
-                </span>
-                {meta && (
-                  <span className="text-xs text-muted-foreground font-mono">
-                    · {meta.entropyBits} bit entropi
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2.5 text-xs text-muted-foreground"
-                  onClick={() => setShowPlainText((prev) => !prev)}
+        <div className="flex flex-1 flex-col justify-center gap-8">
+          <div className="[--password-max:4rem] [container-type:inline-size] lg:[--password-max:6.5rem]">
+            <div className="flex min-h-[min(68cqi,15rem)] items-end lg:min-h-0">
+              {primary && meta ? (
+                <p
+                  key={primary.password}
+                  className="w-full select-all font-bold leading-[1.12] tracking-[-0.01em]"
+                  style={{ fontSize: passwordFontSize(primary, meta.separator, meta.options.capitalize) }}
                 >
-                  {showPlainText ? (
-                    <>
-                      <EyeOff className="h-3.5 w-3.5 mr-1.5" />
-                      Renkli Görünüm
-                    </>
-                  ) : (
-                    <>
-                      <Eye className="h-3.5 w-3.5 mr-1.5" />
-                      Düz Metin
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-
-            {/* Primary Password Box */}
-            <div className="relative rounded-lg border border-border bg-muted/40 p-4 sm:p-5">
-              {primaryPassword && meta ? (
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="font-mono text-lg sm:text-2xl font-medium tracking-tight break-all leading-relaxed select-all">
-                    {showPlainText ? (
-                      primaryPassword.password
-                    ) : (
-                      <span>
-                        {primaryPassword.words.map((word, idx) => (
-                          <span key={idx}>
-                            <span
-                              className={
-                                idx % 2 === 0
-                                  ? "text-foreground"
-                                  : "text-emerald-700 dark:text-emerald-400"
-                              }
-                            >
-                              {word}
-                            </span>
-                            {idx < primaryPassword.words.length - 1 && (
-                              <span className="text-muted-foreground/70">{meta.separator}</span>
-                            )}
-                          </span>
-                        ))}
-                        {primaryPassword.addedNumber && (
-                          <>
-                            <span className="text-muted-foreground/70">{meta.separator}</span>
-                            <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                              {primaryPassword.addedNumber}
-                            </span>
-                          </>
-                        )}
-                        {primaryPassword.addedSymbol && (
-                          <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                            {primaryPassword.addedSymbol}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-9 px-3.5"
-                      onClick={() => copyText(primaryPassword.password, "main", "Parola panoya kopyalandı.")}
-                    >
-                      {copiedKey === "main" ? (
-                        <>
-                          <Check className="h-4 w-4 mr-1.5 text-emerald-600" />
-                          Kopyalandı
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-4 w-4 mr-1.5" />
-                          Kopyala
-                        </>
+                  {toChunks(primary, meta.separator).map((chunk, i) => (
+                    <span
+                      key={i}
+                      className={cn(
+                        "word-in inline-block whitespace-pre",
+                        chunk.kind === "extra" ? "text-mercan" : i % 2 === 1 && "text-turkuaz",
                       )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      className="h-9 px-4"
-                      onClick={() => generatePassword()}
-                      disabled={isLoading}
+                      style={{ animationDelay: `${i * 25}ms` }}
                     >
-                      <RefreshCw className={`h-4 w-4 mr-1.5 ${isLoading ? "animate-spin" : ""}`} />
-                      Yenile
-                    </Button>
-                  </div>
-                </div>
+                      {chunk.text}
+                      <span className="font-normal text-white/60">{chunk.tail}</span>
+                    </span>
+                  ))}
+                </p>
               ) : (
-                <div className="h-10 flex items-center text-sm text-muted-foreground">
-                  Parola oluşturuluyor...
-                </div>
+                <p className="text-white/80">
+                  {isLoading || !hasStarted.current ? "Parola hazırlanıyor…" : "Henüz parola yok. Yenile'ye basın."}
+                </p>
               )}
             </div>
+          </div>
 
-            {/* Bulk Passwords List (when batchCount > 1) */}
-            {response && response.passwords.length > 1 && (
-              <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Toplu Üretim ({response.passwords.length} parola)
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() =>
-                      copyText(
-                        response.passwords.map((p) => p.password).join("\n"),
-                        "bulk-all",
-                        `${response.passwords.length} parola panoya kopyalandı.`,
-                      )
-                    }
-                  >
-                    {copiedKey === "bulk-all" ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
-                        Tümü Kopyalandı
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5 mr-1" />
-                        Tümünü Kopyala
-                      </>
+          <div ref={actionsRef} className="flex gap-3">
+            <button
+              type="button"
+              disabled={!primary}
+              onClick={() => primary && copyText(primary.password, "main")}
+              className={cn(
+                onKobalt,
+                "press inline-flex h-12 min-w-[9.5rem] items-center justify-center gap-2 rounded-lg bg-white px-5 font-bold text-[#17309a] hover:bg-white/90 disabled:opacity-50",
+              )}
+            >
+              {copiedKey === "main" ? <Check className="size-5" /> : <Copy className="size-5" />}
+              {copiedKey === "main" ? "Kopyalandı" : "Kopyala"}
+            </button>
+            <button
+              type="button"
+              onClick={() => generate(settings)}
+              className={cn(
+                onKobalt,
+                "press inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-white/15 px-5 font-bold hover:bg-white/25",
+              )}
+            >
+              <RefreshCw className="size-5" />
+              Yenile
+            </button>
+          </div>
+        </div>
+
+        <StrengthRuler meta={meta} length={primary?.totalLength} />
+      </div>
+
+      {/* Ayarlar */}
+      <main className="px-5 pb-32 pt-10 sm:px-8 lg:px-12 lg:pb-16 lg:pt-8 xl:px-16">
+        <div className="mx-auto max-w-[44rem] space-y-14 lg:mx-0">
+          <section aria-labelledby="presets-title">
+            <h2 id="presets-title" className="text-xl font-bold">
+              Hazır ayarlar
+            </h2>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              {PRESETS.map((preset) => {
+                const active = matchesPreset(settings, preset.settings)
+                return (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setCustomSeparator("")
+                      update(preset.settings)
+                    }}
+                    className={cn(
+                      focusRing,
+                      "press rounded-lg px-4 py-3 text-left",
+                      active ? "bg-primary text-primary-foreground" : "bg-muted hover:bg-accent",
                     )}
-                  </Button>
-                </div>
-                <div className="grid sm:grid-cols-2 gap-2">
-                  {response.passwords.slice(1).map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-mono"
+                  >
+                    <span className="block font-bold">{preset.name}</span>
+                    <span className={cn("block text-sm", active ? "opacity-85" : "text-muted-foreground")}>
+                      {preset.note}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+
+          <section aria-labelledby="settings-title" className="space-y-9">
+            <h2 id="settings-title" className="text-xl font-bold">
+              Ayarlar
+            </h2>
+
+            <Choice
+              legend="Kelime sayısı"
+              name="wordCount"
+              value={settings.wordCount}
+              onChange={(wordCount) => update({ wordCount })}
+              className="grid grid-cols-5 sm:grid-cols-10"
+              options={Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))}
+            />
+
+            <fieldset>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <legend className="float-left font-bold">Kelimelerin harf sayısı</legend>
+                <div className="-mr-2 flex text-sm">
+                  {LENGTH_SHORTCUTS.map((shortcut) => (
+                    <button
+                      key={shortcut.label}
+                      type="button"
+                      onClick={() => update({ wordLengths: [...shortcut.value] })}
+                      className={cn(focusRing, "press rounded-md px-2 py-1.5 text-primary hover:bg-muted")}
                     >
-                      <span className="truncate">{item.password}</span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(item.password, `bulk-${idx}`)}
-                        className="text-muted-foreground hover:text-foreground shrink-0 p-1"
-                        aria-label="Parolayı kopyala"
-                      >
-                        {copiedKey === `bulk-${idx}` ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
+                      {shortcut.label}
+                    </button>
                   ))}
                 </div>
               </div>
-            )}
-
-            {/* Strength Meter & Metrics Strip */}
-            <div className="space-y-3">
-              <div className="grid grid-cols-4 gap-1.5">
-                {[1, 2, 3, 4].map((step) => (
-                  <div
-                    key={step}
-                    className={`h-1.5 rounded-full transition-colors ${
-                      step <= strengthMeta.segments ? strengthMeta.barColor : "bg-muted"
-                    }`}
-                  />
-                ))}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs">
-                <div>
-                  <span className="text-muted-foreground block">Tahmini Kırılma</span>
-                  <span className="font-semibold text-foreground">
-                    {meta?.crackTimeEstimate ?? "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block">Toplam Uzunluk</span>
-                  <span className="font-semibold text-foreground">
-                    {primaryPassword ? `${primaryPassword.totalLength} karakter` : "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block">Kelime Havuzu</span>
-                  <span className="font-semibold text-foreground">
-                    {(meta?.poolSize ?? currentPoolSize).toLocaleString("tr-TR")} kelime
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block">Rastgelelik</span>
-                  <span className="font-semibold text-foreground">crypto.randomInt</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Quick Presets */}
-        <section className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground mr-1 flex items-center gap-1">
-            <Sparkles className="h-3.5 w-3.5" />
-            Hazır Profiller:
-          </span>
-          <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => applyPreset("memorable")}>
-            Akılda Kalıcı (3 kelime)
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => applyPreset("balanced")}>
-            Güçlü Günlük (4 kelime + sayı)
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => applyPreset("maximum")}>
-            Maksimum Güvenlik (6 kelime)
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => applyPreset("ascii")}>
-            ASCII Uyumlu (İngilizce klavye)
-          </Button>
-        </section>
-
-        {/* Main Configuration + History Grid */}
-        <div className="grid lg:grid-cols-12 gap-6">
-          {/* Left: Configuration */}
-          <section className="lg:col-span-7 rounded-xl border border-border bg-card p-5 sm:p-6 space-y-6">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight">Parola Ayarları</h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Kelime sayısı, harf uzunlukları ve ek güvenlik kurallarını özelleştirin.
-              </p>
-            </div>
-
-            {/* Word Count */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <Label className="text-sm font-medium">Kelime Sayısı</Label>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="h-7 w-7"
-                    onClick={() => setWordCount((v) => Math.max(1, v - 1))}
-                    disabled={wordCount <= 1}
-                    aria-label="Kelime sayısını azalt"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </Button>
-                  <span className="w-8 text-center font-mono text-sm font-semibold">{wordCount}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className="h-7 w-7"
-                    onClick={() => setWordCount((v) => Math.min(10, v + 1))}
-                    disabled={wordCount >= 10}
-                    aria-label="Kelime sayısını artır"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
-              <Slider
-                value={[wordCount]}
-                min={1}
-                max={10}
-                step={1}
-                onValueChange={([val]) => setWordCount(val)}
-              />
-            </div>
-
-            {/* Word Lengths */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <Label className="text-sm font-medium">Kelime Uzunlukları (Harf)</Label>
-                <div className="flex items-center gap-2 text-xs">
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-                    onClick={() => setSelectedLengths([3, 4])}
-                  >
-                    Kısa
-                  </button>
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-                    onClick={() => setSelectedLengths([5, 6, 7])}
-                  >
-                    Dengeli
-                  </button>
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-                    onClick={() => setSelectedLengths([...AVAILABLE_LENGTHS])}
-                  >
-                    Tümü
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-4 gap-2">
+              <div className="mt-2 grid grid-cols-8 gap-1 sm:gap-2">
                 {AVAILABLE_LENGTHS.map((len) => {
-                  const active = selectedLengths.includes(len)
-                  const count = wordCountsByLength[len]
+                  const count = wordCountsByLength[len] ?? 0
+                  const active = settings.wordLengths.includes(len)
                   return (
-                    <button
-                      key={len}
-                      type="button"
-                      onClick={() => toggleLength(len)}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                        active
-                          ? "border-primary bg-accent text-accent-foreground"
-                          : "border-border bg-background hover:bg-muted/50 text-muted-foreground"
-                      }`}
-                    >
-                      <div className="text-sm font-semibold leading-none">{len} harf</div>
-                      <div className="text-[11px] opacity-75 mt-1 font-mono">
-                        {count ? `${count.toLocaleString("tr-TR")}` : "—"}
-                      </div>
-                    </button>
+                    <label key={len} className="group relative cursor-pointer select-none text-center">
+                      <input
+                        type="checkbox"
+                        className="peer sr-only"
+                        checked={active}
+                        onChange={() => toggleLength(len)}
+                        aria-label={`${len} harfli kelimeler, ${formatNumber(count)} adet`}
+                      />
+                      <span className="flex h-20 items-end rounded-md peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                        <span
+                          className={cn(
+                            "w-full rounded-md transition-colors duration-150",
+                            active ? "bg-primary" : "bg-input/50 group-hover:bg-input",
+                          )}
+                          style={{ height: `${Math.max(6, (count / largestList) * 100)}%` }}
+                        />
+                      </span>
+                      <span className={cn("mt-1.5 block", active ? "font-bold" : "text-muted-foreground")}>{len}</span>
+                      <span className="block text-xs tabular-nums text-muted-foreground">
+                        {count ? formatNumber(count) : "–"}
+                      </span>
+                    </label>
                   )
                 })}
               </div>
+              <p className="mt-3 text-sm text-muted-foreground">
+                {totalWords
+                  ? settings.wordLengths.length === AVAILABLE_LENGTHS.length
+                    ? `${formatNumber(totalWords)} kelimenin tamamı arasından seçilir.`
+                    : `${formatNumber(totalWords)} kelimenin ${formatNumber(selectedWords)} tanesi arasından seçilir.`
+                  : "\u00a0"}
+              </p>
+            </fieldset>
+
+            <Choice
+              legend="Kelimelerin arasına"
+              name="separator"
+              value={customSeparator ? null : settings.separator}
+              onChange={(separator) => {
+                setCustomSeparator("")
+                update({ separator })
+              }}
+              options={SEPARATORS}
+            >
+              <input
+                value={customSeparator}
+                maxLength={5}
+                onChange={(e) => {
+                  setCustomSeparator(e.target.value)
+                  update({ separator: e.target.value })
+                }}
+                placeholder="Özel"
+                aria-label="Özel ayırıcı, en fazla 5 karakter"
+                autoComplete="off"
+                spellCheck={false}
+                className={cn(
+                  "h-11 w-20 rounded-lg border bg-card text-center text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring",
+                  customSeparator ? "border-primary font-bold" : "border-input",
+                )}
+              />
+            </Choice>
+
+            <Choice
+              legend="Harfler"
+              name="capitalize"
+              value={settings.capitalize}
+              onChange={(capitalize) => update({ capitalize })}
+              className="grid grid-cols-2 sm:flex"
+              options={CAPITALIZE_OPTIONS}
+            />
+
+            <div className="space-y-5">
+              <Toggle
+                id="opt-number"
+                label="Rakam ekle"
+                hint="Sona iki haneli rastgele bir sayı gelir."
+                checked={settings.includeNumber}
+                onChange={(includeNumber) => update({ includeNumber })}
+              />
+              <Toggle
+                id="opt-symbol"
+                label="Sembol ekle"
+                hint="Sona ! @ # $ % & * ? işaretlerinden biri gelir."
+                checked={settings.includeSymbol}
+                onChange={(includeSymbol) => update({ includeSymbol })}
+              />
+              <Toggle
+                id="opt-ascii"
+                label="Türkçe harfleri dönüştür"
+                hint="ç, ğ, ı, ö, ş, ü yerine c, g, i, o, s, u kullanılır."
+                checked={settings.excludeTurkishChars}
+                onChange={(excludeTurkishChars) => update({ excludeTurkishChars })}
+              />
+              <Toggle
+                id="opt-dup"
+                label="Aynı kelime tekrar edebilsin"
+                hint="Kapalıyken bir parolada her kelime bir kez geçer."
+                checked={settings.allowDuplicates}
+                onChange={(allowDuplicates) => update({ allowDuplicates })}
+              />
             </div>
 
-            {/* Separator & Batch Count */}
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-sm font-medium">Ayırıcı Karakter</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {SEPARATOR_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => setSeparator(preset.value)}
-                      className={`h-8 px-2.5 rounded-md border text-xs font-mono transition-colors ${
-                        separator === preset.value
-                          ? "border-primary bg-accent text-accent-foreground font-semibold"
-                          : "border-border bg-background hover:bg-muted/50"
-                      }`}
+            <div>
+              <Choice
+                legend="Kaç parola üretilsin?"
+                name="count"
+                value={settings.count}
+                onChange={(count) => update({ count })}
+                options={[1, 3, 5, 10].map((n) => ({ value: n, label: String(n) }))}
+              />
+              {extras.length > 0 && response && (
+                <div className="mt-6">
+                  <div className="flex items-center justify-between gap-4">
+                    <h3 className="font-bold">Diğer {extras.length} parola</h3>
+                    <TextButton
+                      onClick={() => copyText(response.passwords.map((p) => p.password).join("\n"), "bulk-all")}
                     >
-                      {preset.label}
-                    </button>
-                  ))}
-                  <Input
-                    value={separator}
-                    maxLength={5}
-                    onChange={(e) => setSeparator(e.target.value)}
-                    placeholder="Özel"
-                    className="h-8 w-16 text-xs font-mono text-center"
-                    aria-label="Özel ayırıcı"
-                  />
+                      {copiedKey === "bulk-all"
+                        ? "Hepsi kopyalandı"
+                        : `${response.passwords.length} parolayı da kopyala`}
+                    </TextButton>
+                  </div>
+                  <ul className="mt-2 divide-y">
+                    {extras.map((item, i) => (
+                      <PasswordRow
+                        key={i}
+                        password={item.password}
+                        copied={copiedKey === `bulk-${i}`}
+                        onCopy={() => copyText(item.password, `bulk-${i}`)}
+                      />
+                    ))}
+                  </ul>
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-sm font-medium">Üretim Adedi</Label>
-                <div className="flex gap-1.5">
-                  {[1, 3, 5, 10].map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => setBatchCount(num)}
-                      className={`flex-1 h-8 rounded-md border text-xs font-mono transition-colors ${
-                        batchCount === num
-                          ? "border-primary bg-accent text-accent-foreground font-semibold"
-                          : "border-border bg-background hover:bg-muted/50"
-                      }`}
-                    >
-                      {num}x
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Capitalization */}
-            <div className="space-y-2">
-              <Label className="text-sm font-medium">Büyük / Küçük Harf</Label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {CAPITALIZE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setCapitalize(opt.value)}
-                    className={`h-8 rounded-md border text-xs transition-colors ${
-                      capitalize === opt.value
-                        ? "border-primary bg-accent text-accent-foreground font-semibold"
-                        : "border-border bg-background hover:bg-muted/50"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Switches */}
-            <div className="space-y-3 pt-1 border-t border-border">
-              <div className="flex items-center justify-between pt-2">
-                <div>
-                  <Label htmlFor="opt-number" className="text-sm font-medium cursor-pointer">
-                    Rakam Ekle
-                  </Label>
-                  <p className="text-xs text-muted-foreground">Parolanın sonuna 2 haneli rastgele sayı ekler</p>
-                </div>
-                <Switch id="opt-number" checked={includeNumber} onCheckedChange={setIncludeNumber} />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="opt-symbol" className="text-sm font-medium cursor-pointer">
-                    Özel Sembol Ekle
-                  </Label>
-                  <p className="text-xs text-muted-foreground">Sona !@#$%&*? karakterlerinden birini ekler</p>
-                </div>
-                <Switch id="opt-symbol" checked={includeSymbol} onCheckedChange={setIncludeSymbol} />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="opt-ascii" className="text-sm font-medium cursor-pointer">
-                    Türkçe Karakterleri Dönüştür
-                  </Label>
-                  <p className="text-xs text-muted-foreground">ç, ğ, ı, ö, ş, ü harflerini ASCII karşılıklarına çevirir</p>
-                </div>
-                <Switch
-                  id="opt-ascii"
-                  checked={excludeTurkishChars}
-                  onCheckedChange={setExcludeTurkishChars}
-                />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="opt-dup" className="text-sm font-medium cursor-pointer">
-                    Kelime Tekrarına İzin Ver
-                  </Label>
-                  <p className="text-xs text-muted-foreground">Kapalıyken aynı kelime bir parolada iki kez geçmez</p>
-                </div>
-                <Switch id="opt-dup" checked={allowDuplicates} onCheckedChange={setAllowDuplicates} />
-              </div>
-            </div>
-
-            <Button onClick={() => generatePassword()} disabled={isLoading} className="w-full h-11 text-sm font-semibold">
-              {isLoading ? (
-                <>
-                  <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                  Oluşturuluyor...
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  Yeni Parola Oluştur
-                </>
               )}
-            </Button>
+            </div>
           </section>
 
-          {/* Right: Word Breakdown & Session History */}
-          <aside className="lg:col-span-5 space-y-6">
-            {/* Word Breakdown */}
-            <div className="rounded-xl border border-border bg-card p-5 space-y-3">
-              <h2 className="text-sm font-semibold">Seçilen Kelimeler</h2>
-              {primaryPassword ? (
-                <div className="flex flex-wrap gap-2">
-                  {primaryPassword.words.map((word, idx) => (
-                    <div
-                      key={idx}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs font-mono"
-                    >
-                      <span className="font-medium text-foreground">{word}</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {primaryPassword.wordLengths[idx]}h
-                      </span>
-                    </div>
-                  ))}
-                  {primaryPassword.addedNumber && (
-                    <div className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-mono text-amber-700 dark:text-amber-300">
-                      +{primaryPassword.addedNumber}
-                    </div>
-                  )}
-                  {primaryPassword.addedSymbol && (
-                    <div className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-mono text-rose-700 dark:text-rose-300">
-                      {primaryPassword.addedSymbol}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">Henüz parola üretilmedi.</p>
-              )}
-            </div>
-
-            {/* Session History */}
-            <div className="rounded-xl border border-border bg-card p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <History className="h-4 w-4 text-muted-foreground" />
-                  <h2 className="text-sm font-semibold">Oturum Geçmişi</h2>
-                </div>
-                {history.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
-                    onClick={() => setHistory([])}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 mr-1" />
-                    Temizle
-                  </Button>
-                )}
-              </div>
-
-              <p className="text-[11px] text-muted-foreground">
-                Yalnızca bu tarayıcı sekmesinde tutulur, sunucuya kaydedilmez.
-              </p>
-
-              {history.length > 0 ? (
-                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                  {history.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-mono text-xs truncate">{item.password}</div>
-                        <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2">
-                          <span>{item.createdAt}</span>
-                          <span>·</span>
-                          <span>{item.entropyBits} bit</span>
-                        </div>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0"
-                        onClick={() => copyText(item.password, item.id)}
-                        aria-label="Geçmiş parolayı kopyala"
-                      >
-                        {copiedKey === item.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="py-6 text-center text-xs text-muted-foreground">
-                  Geçmiş temizlendi.
-                </div>
-              )}
-            </div>
-          </aside>
-        </div>
-
-        {/* Interactive API Documentation */}
-        <section id="api-docs" className="rounded-xl border border-border bg-card p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight flex items-center gap-2">
-                <Terminal className="h-4 w-4 text-primary" />
-                Geliştirici API Kullanımı (v2.0)
+          <section aria-labelledby="history-title">
+            <div className="flex items-center justify-between gap-4">
+              <h2 id="history-title" className="text-xl font-bold">
+                Önceki parolalar
               </h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Yukarıdaki ayarlarınıza göre otomatik güncellenen canlı istek örnekleri
+              {previous.length > 0 && (
+                <TextButton onClick={() => setHistory((prev) => prev.slice(0, 1))}>Temizle</TextButton>
+              )}
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Son {HISTORY_LIMIT} parola yalnızca bu sekmede durur, sayfayı kapatınca silinir.
+            </p>
+            {previous.length > 0 ? (
+              <ul className="mt-3 divide-y">
+                {previous.map((item) => (
+                  <PasswordRow
+                    key={item.id}
+                    password={item.password}
+                    detail={`${item.createdAt}, ${formatNumber(item.entropyBits)} bit`}
+                    copied={copiedKey === item.id}
+                    onCopy={() => copyText(item.password, item.id)}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 rounded-lg bg-muted px-4 py-3">
+                Parolayı yenilediğinizde bir önceki burada kalır.
               </p>
-            </div>
-            <div className="flex items-center gap-2 text-xs font-mono">
-              <span className="rounded bg-accent px-2 py-0.5 text-accent-foreground font-semibold">POST</span>
-              <span className="text-muted-foreground">/api/generate-password</span>
-            </div>
-          </div>
+            )}
+          </section>
 
-          <Tabs defaultValue="curl" className="w-full">
-            <TabsList className="grid w-full max-w-md grid-cols-4">
-              <TabsTrigger value="curl" className="text-xs">cURL</TabsTrigger>
-              <TabsTrigger value="js" className="text-xs">JavaScript</TabsTrigger>
-              <TabsTrigger value="python" className="text-xs">Python</TabsTrigger>
-              <TabsTrigger value="response" className="text-xs">Yanıt</TabsTrigger>
-            </TabsList>
+          <section id="api" aria-labelledby="api-title" className="scroll-mt-8">
+            <h2 id="api-title" className="text-xl font-bold">
+              API
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Aynı üreticiyi kendi kodunuzdan çağırın. Örnekler yukarıdaki ayarlarınızla güncellenir.
+            </p>
+            <p className="mt-4 break-all font-mono text-sm">
+              <span className="font-bold text-primary">POST</span> /api/generate-password
+            </p>
 
-            <TabsContent value="curl" className="mt-3 relative">
-              <Button
-                variant="outline"
-                size="sm"
-                className="absolute right-2.5 top-2.5 h-7 text-xs"
-                onClick={() => copyText(curlSnippet, "curl", "cURL komutu kopyalandı.")}
-              >
-                {copiedKey === "curl" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              </Button>
-              <pre className="rounded-lg border border-border bg-muted/50 p-4 text-xs font-mono overflow-x-auto leading-relaxed">
-                {curlSnippet}
-              </pre>
-            </TabsContent>
-
-            <TabsContent value="js" className="mt-3 relative">
-              <Button
-                variant="outline"
-                size="sm"
-                className="absolute right-2.5 top-2.5 h-7 text-xs"
-                onClick={() => copyText(jsSnippet, "js", "JavaScript kodu kopyalandı.")}
-              >
-                {copiedKey === "js" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              </Button>
-              <pre className="rounded-lg border border-border bg-muted/50 p-4 text-xs font-mono overflow-x-auto leading-relaxed">
-                {jsSnippet}
-              </pre>
-            </TabsContent>
-
-            <TabsContent value="python" className="mt-3 relative">
-              <Button
-                variant="outline"
-                size="sm"
-                className="absolute right-2.5 top-2.5 h-7 text-xs"
-                onClick={() => copyText(pythonSnippet, "python", "Python kodu kopyalandı.")}
-              >
-                {copiedKey === "python" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-              </Button>
-              <pre className="rounded-lg border border-border bg-muted/50 p-4 text-xs font-mono overflow-x-auto leading-relaxed">
-                {pythonSnippet}
-              </pre>
-            </TabsContent>
-
-            <TabsContent value="response" className="mt-3">
-              <pre className="rounded-lg border border-border bg-muted/50 p-4 text-xs font-mono overflow-x-auto leading-relaxed max-h-72">
-                {response ? JSON.stringify(response, null, 2) : "Yanıt bekleniyor..."}
-              </pre>
-            </TabsContent>
-          </Tabs>
-        </section>
+            <Tabs defaultValue="curl" className="mt-3">
+              <TabsList className="grid h-11 w-full grid-cols-4">
+                {snippets.map((snippet) => (
+                  <TabsTrigger key={snippet.id} value={snippet.id} className="h-full px-1">
+                    {snippet.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              {snippets.map((snippet) => (
+                <TabsContent key={snippet.id} value={snippet.id}>
+                  <pre
+                    tabIndex={0}
+                    className={cn(
+                      focusRing,
+                      "max-h-96 overflow-auto whitespace-pre-wrap rounded-lg [overflow-wrap:anywhere] bg-muted p-4 font-mono text-[13px] leading-relaxed",
+                    )}
+                  >
+                    {snippet.code}
+                  </pre>
+                  <div className="mt-1 flex justify-end">
+                    <TextButton onClick={() => copyText(snippet.code, snippet.id)}>
+                      {copiedKey === snippet.id ? "Kopyalandı" : "Kopyala"}
+                    </TextButton>
+                  </div>
+                </TabsContent>
+              ))}
+            </Tabs>
+          </section>
+        </div>
       </main>
+
+      {/* Mobil: ayarlar arasında gezerken sonuç elinin altında kalsın */}
+      <div
+        inert={actionsVisible}
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-20 flex items-center gap-1 bg-kobalt pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-5 pr-2 pt-2 text-white transition-transform duration-200 ease-out motion-reduce:transition-none lg:hidden",
+          actionsVisible && "translate-y-full",
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate font-bold">{primary?.password}</span>
+        <button
+          type="button"
+          onClick={() => generate(settings)}
+          aria-label="Parolayı yenile"
+          className={cn(onKobalt, "press grid size-11 shrink-0 place-items-center rounded-md")}
+        >
+          <RefreshCw className="size-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => primary && copyText(primary.password, "main")}
+          aria-label="Parolayı kopyala"
+          className={cn(onKobalt, "press grid size-11 shrink-0 place-items-center rounded-md")}
+        >
+          {copiedKey === "main" ? <Check className="size-5" /> : <Copy className="size-5" />}
+        </button>
+      </div>
+
+      <p aria-live="polite" className="sr-only">
+        {copiedKey ? "Panoya kopyalandı" : ""}
+      </p>
     </div>
   )
+}
+
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+const onKobalt =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+
+/** Entropiyi güç eşikleri üzerinde gösterir: bir sonraki seviyeye ne kadar kaldığı görülür. */
+function StrengthRuler({ meta, length }: { meta?: ApiPasswordResponse["meta"]; length?: number }) {
+  const bits = meta?.entropyBits ?? 0
+  const current = STRENGTH_ZONES.findLast((zone) => bits >= zone.from) ?? STRENGTH_ZONES[0]
+  const weak = bits < 38
+
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-4">
+        <p className="text-xl font-bold">{meta ? current.label : "\u00a0"}</p>
+        <p className="tabular-nums text-white/80">{meta ? `${formatNumber(bits)} bit entropi` : ""}</p>
+      </div>
+
+      <div className="mt-3 flex gap-1" aria-hidden="true">
+        {STRENGTH_ZONES.map((zone) => {
+          const fill = Math.min(1, Math.max(0, (bits - zone.from) / (zone.to - zone.from)))
+          return (
+            <div key={zone.label} style={{ flexGrow: zone.to - zone.from, flexBasis: 0 }}>
+              <div className="h-2 overflow-hidden rounded-full bg-white/20">
+                <div
+                  className={cn(
+                    "h-full origin-left transition-transform duration-300 ease-out motion-reduce:transition-none",
+                    weak ? "bg-mercan" : "bg-turkuaz",
+                  )}
+                  style={{ transform: `scaleX(${fill})` }}
+                />
+              </div>
+              <span
+                className={cn(
+                  "mt-1.5 block whitespace-nowrap text-xs",
+                  meta && zone === current ? "text-white" : "text-white/70",
+                )}
+              >
+                {zone.label}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+
+      <dl className="mt-5 flex flex-wrap gap-x-8 gap-y-3 text-sm">
+        <div>
+          <dt className="text-white/80">Kırılma süresi</dt>
+          <dd className="text-base font-bold">{meta?.crackTimeEstimate ?? "–"}</dd>
+          <dd className="text-white/80">saniyede 10 milyar denemeyle</dd>
+        </div>
+        <div>
+          <dt className="text-white/80">Uzunluk</dt>
+          <dd className="text-base font-bold">{length ? `${length} karakter` : "–"}</dd>
+        </div>
+      </dl>
+    </div>
+  )
+}
+
+interface Option<T> {
+  value: T
+  label: string
+  title?: string
+}
+
+function Choice<T extends string | number>({
+  legend,
+  name,
+  value,
+  options,
+  onChange,
+  className = "flex flex-wrap",
+  children,
+}: {
+  legend: string
+  name: string
+  value: T | null
+  options: Option<T>[]
+  onChange: (value: T) => void
+  className?: string
+  children?: ReactNode
+}) {
+  return (
+    <fieldset>
+      <legend className="font-bold">{legend}</legend>
+      <div className={cn("mt-3 gap-1.5", className)}>
+        {options.map((option) => (
+          <label key={option.label} className="relative cursor-pointer select-none" title={option.title}>
+            <input
+              type="radio"
+              name={name}
+              className="peer sr-only"
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+              aria-label={option.title}
+            />
+            <span className="press flex h-11 min-w-10 items-center justify-center rounded-lg bg-muted px-3 hover:bg-accent peer-checked:bg-primary peer-checked:font-bold peer-checked:text-primary-foreground peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+              {option.label}
+            </span>
+          </label>
+        ))}
+        {children}
+      </div>
+    </fieldset>
+  )
+}
+
+function Toggle({
+  id,
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  id: string
+  label: string
+  hint: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="flex items-center justify-between gap-6">
+      <label htmlFor={id} className="flex-1 cursor-pointer">
+        <span className="block font-bold">{label}</span>
+        <span id={`${id}-hint`} className="block text-sm text-muted-foreground">
+          {hint}
+        </span>
+      </label>
+      <Switch id={id} aria-label={label} aria-describedby={`${id}-hint`} checked={checked} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
+function PasswordRow({
+  password,
+  detail,
+  copied,
+  onCopy,
+}: {
+  password: string
+  detail?: string
+  copied: boolean
+  onCopy: () => void
+}) {
+  return (
+    <li className="flex items-center justify-between gap-3 py-2.5">
+      <div className="min-w-0">
+        <p className="select-all whitespace-pre-wrap [overflow-wrap:anywhere]">{password}</p>
+        {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={onCopy}
+        aria-label={`${password} parolasını kopyala`}
+        className={cn(
+          focusRing,
+          "press grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        {copied ? <Check className="size-[18px] text-primary" /> : <Copy className="size-[18px]" />}
+      </button>
+    </li>
+  )
+}
+
+function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(focusRing, "press -mr-2 rounded-md px-2 py-2 text-sm text-primary hover:bg-muted")}
+    >
+      {children}
+    </button>
+  )
+}
+
+function buildSnippets(settings: Settings, origin: string, response: ApiPasswordResponse | null) {
+  const { count, allowDuplicates, ...rest } = settings
+  const payload = {
+    ...rest,
+    ...(count > 1 ? { count } : {}),
+    ...(allowDuplicates ? { allowDuplicates } : {}),
+  }
+  const url = `${origin}/api/generate-password`
+
+  return [
+    {
+      id: "curl",
+      label: "cURL",
+      code: `curl -X POST ${url} \\
+  -H "Content-Type: application/json" \\
+  -d '${JSON.stringify(payload).replace(/'/g, "'\\''")}'`,
+    },
+    {
+      id: "js",
+      label: "JavaScript",
+      code: `const res = await fetch("${url}", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(${JSON.stringify(payload, null, 2)}),
+});
+const { passwords, meta } = await res.json();
+console.log(passwords[0].password, meta.entropyBits);`,
+    },
+    {
+      id: "python",
+      label: "Python",
+      code: `import requests
+
+res = requests.post(
+    "${url}",
+    json=${JSON.stringify(payload, null, 4).replace(/: true/g, ": True").replace(/: false/g, ": False")}
+)
+data = res.json()
+print(data["passwords"][0]["password"], data["meta"]["entropyBits"])`,
+    },
+    {
+      id: "response",
+      label: "Yanıt",
+      code: response ? JSON.stringify(response, null, 2) : "Yanıt bekleniyor…",
+    },
+  ]
 }

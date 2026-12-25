@@ -9,49 +9,56 @@
 }
 
 @layer base {
+  /* Renkler İznik çinisinden: sır beyazı zemin, kobalt, turkuaz, mercan. */
   :root {
-    --background: 40 20% 98%;
-    --foreground: 220 20% 10%;
+    --background: 216 45% 98%;
+    --foreground: 228 45% 14%;
     --card: 0 0% 100%;
-    --card-foreground: 220 20% 10%;
+    --card-foreground: 228 45% 14%;
     --popover: 0 0% 100%;
-    --popover-foreground: 220 20% 10%;
-    --primary: 160 84% 28%;
+    --popover-foreground: 228 45% 14%;
+    --primary: 227 72% 38%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 95%;
-    --secondary-foreground: 220 20% 16%;
-    --muted: 220 14% 95%;
-    --muted-foreground: 220 10% 44%;
-    --accent: 160 30% 94%;
-    --accent-foreground: 160 84% 22%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 220 13% 89%;
-    --input: 220 13% 89%;
-    --ring: 160 84% 28%;
+    --secondary: 220 38% 93%;
+    --secondary-foreground: 228 45% 18%;
+    --muted: 220 38% 93%;
+    --muted-foreground: 226 18% 40%;
+    --accent: 220 48% 90%;
+    --accent-foreground: 227 72% 30%;
+    --destructive: 6 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 30% 87%;
+    --input: 222 22% 72%;
+    --ring: 227 72% 38%;
     --radius: 0.625rem;
+
+    --kobalt: 227 74% 34%;
+    --turkuaz: 178 62% 70%;
+    --mercan: 12 96% 76%;
   }
 
   .dark {
-    --background: 220 16% 8%;
-    --foreground: 210 20% 96%;
-    --card: 220 15% 11%;
-    --card-foreground: 210 20% 96%;
-    --popover: 220 15% 11%;
-    --popover-foreground: 210 20% 96%;
-    --primary: 160 72% 42%;
-    --primary-foreground: 220 20% 8%;
-    --secondary: 220 14% 16%;
-    --secondary-foreground: 210 20% 94%;
-    --muted: 220 14% 16%;
-    --muted-foreground: 215 14% 62%;
-    --accent: 160 30% 16%;
-    --accent-foreground: 160 72% 72%;
-    --destructive: 0 62% 45%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 220 13% 19%;
-    --input: 220 13% 19%;
-    --ring: 160 72% 42%;
+    --background: 229 34% 9%;
+    --foreground: 218 40% 95%;
+    --card: 228 30% 13%;
+    --card-foreground: 218 40% 95%;
+    --popover: 228 30% 13%;
+    --popover-foreground: 218 40% 95%;
+    --primary: 222 92% 76%;
+    --primary-foreground: 229 50% 12%;
+    --secondary: 227 28% 17%;
+    --secondary-foreground: 218 40% 95%;
+    --muted: 227 28% 17%;
+    --muted-foreground: 221 20% 69%;
+    --accent: 227 30% 23%;
+    --accent-foreground: 218 60% 92%;
+    --destructive: 6 76% 62%;
+    --destructive-foreground: 229 50% 10%;
+    --border: 227 24% 21%;
+    --input: 226 18% 38%;
+    --ring: 222 92% 76%;
+
+    --kobalt: 227 66% 27%;
   }
 }
 
@@ -61,5 +68,38 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+@layer components {
+  /* Basınca hafifçe çöken düğme */
+  .press {
+    transition:
+      transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .press:active {
+    transform: scale(0.97);
+  }
+
+  .word-in {
+    animation: word-in 220ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  }
+}
+
+@keyframes word-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.14em);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .press:active {
+    transform: none;
+  }
+  .word-in {
+    animation: none;
   }
 }
