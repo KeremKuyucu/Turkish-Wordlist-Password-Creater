@@ -8,7 +8,7 @@ Düzlem-Miftah-Allame-Parka-85
 
 Kelimeler TDK Güncel Türkçe Sözlük'ten alınan **47.759** kelimelik bir listeden, kriptografik rastgele sayılarla seçilir. Sitede parola tarayıcınızda üretilir ve cihazınızdan çıkmaz.
 
-**[Canlı sürümü aç](https://turkish-wordlist-password-creater.vercel.app/)**
+**[Canlı sürümü aç](https://parola.kuyucu.dev/)**
 
 ## Neler yapabilir?
 
@@ -38,8 +38,8 @@ Arayüzde ayarları değiştirdikçe parola anında yenilenir. Son 12 parola sek
 Node.js 18.18 veya üzeri ve [pnpm](https://pnpm.io/) gerekir.
 
 ```bash
-git clone https://github.com/KeremKuyucu/Turkish-Wordlist-Password-Creater.git
-cd Turkish-Wordlist-Password-Creater
+git clone https://github.com/KeremKuyucu/turkce-parola-uretici.git
+cd turkce-parola-uretici
 pnpm install
 pnpm dev
 ```
