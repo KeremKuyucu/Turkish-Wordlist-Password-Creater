@@ -29,7 +29,7 @@ const TURKISH_CHAR_MAP: Record<string, string> = {
 
 const generatePasswordSchema = z.object({
   wordCount: z
-    .number({ invalid_type_error: "Kelime sayısı bir sayı olmalıdır" })
+    .number({ error: "Kelime sayısı bir sayı olmalıdır" })
     .int("Kelime sayısı tam sayı olmalıdır")
     .min(1, "Kelime sayısı en az 1 olmalıdır")
     .max(10, "Kelime sayısı en fazla 10 olabilir")
