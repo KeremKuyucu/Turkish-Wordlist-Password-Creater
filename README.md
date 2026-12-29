@@ -6,7 +6,7 @@ Türkçe kelimelerden akılda kalıcı, rastgele parolalar üreten web uygulamas
 Düzlem-Miftah-Allame-Parka-85
 ```
 
-Kelimeler **41.500** kelimelik bir listeden, Node.js'in kriptografik rastgele sayı üreteciyle (`crypto.randomInt`) seçilir.
+Kelimeler TDK Güncel Türkçe Sözlük'ten alınan **47.759** kelimelik bir listeden, Node.js'in kriptografik rastgele sayı üreteciyle (`crypto.randomInt`) seçilir.
 
 **[Canlı sürümü aç](https://turkish-wordlist-password-creater.vercel.app/)**
 
@@ -26,10 +26,10 @@ Arayüzde ayarları değiştirdikçe parola anında yenilenir. Son 12 parola sek
 
 | Ayar | İçerik | Örnek | Entropi | Güç |
 | --- | --- | --- | --- | --- |
-| Akılda kalıcı | 3 kelime | `Motris-Roda-Kancur` | 41,2 bit | Orta |
-| Günlük | 4 kelime, sayı | `Düzlem-Miftah-Allame-Parka-85` | 63,3 bit | Güçlü |
-| En güçlü | 6 kelime, sayı, sembol | `öküzlük.keten.Eterlemek.kurban.Anlatıcı.metrajlı.21&` | 105,6 bit | Çok Güçlü |
-| İngilizce klavye | 4 kelime, sayı, ASCII | `Adama_Sisli_Cazirti_Agmak_45` | 63,8 bit | Güçlü |
+| Akılda kalıcı | 3 kelime | `Motris-Roda-Kancur` | 41,4 bit | Orta |
+| Günlük | 4 kelime, sayı | `Düzlem-Miftah-Allame-Parka-85` | 63,7 bit | Güçlü |
+| En güçlü | 6 kelime, sayı, sembol | `öküzlük.keten.Eterlemek.kurban.Anlatıcı.metrajlı.21&` | 106,6 bit | Çok Güçlü |
+| İngilizce klavye | 4 kelime, sayı, ASCII | `Adama_Sisli_Cazirti_Agmak_45` | 64,2 bit | Güçlü |
 
 "Akılda kalıcı" ayarı, hızlı bir çevrimdışı saldırıya karşı yalnızca birkaç dakika dayanır. Önemli hesaplar için en az "Günlük" ayarını kullanın. Buradaki örnek parolaları kullanmayın.
 
@@ -94,10 +94,10 @@ Yanıt:
     "count": 1,
     "wordCount": 4,
     "separator": "-",
-    "poolSize": 18844,
-    "entropyBits": 63.3,
+    "poolSize": 20239,
+    "entropyBits": 63.7,
     "strength": "Güçlü",
-    "crackTimeEstimate": "~18 yıl",
+    "crackTimeEstimate": "~24 yıl",
     "options": {
       "wordLengths": [5, 6, 7],
       "capitalize": "first",
@@ -127,7 +127,7 @@ Geçersiz isteklerde `400` ve açıklayıcı bir mesaj döner:
 
 ## Güç nasıl hesaplanıyor?
 
-Entropi, saldırganın kelime listesini ve seçtiğiniz ayarları bildiği varsayılarak hesaplanır. Her kelime, havuz büyüklüğünün ikilik logaritması kadar bit ekler (18.844 kelimelik havuzda yaklaşık 14,2 bit). Sayı 6,5 bit, sembol 3 bit, rastgele büyük harf ise kelime başına 1 bit ekler.
+Entropi, saldırganın kelime listesini ve seçtiğiniz ayarları bildiği varsayılarak hesaplanır. Her kelime, havuz büyüklüğünün ikilik logaritması kadar bit ekler (20.239 kelimelik havuzda yaklaşık 14,3 bit). Sayı 6,5 bit, sembol 3 bit, rastgele büyük harf ise kelime başına 1 bit ekler.
 
 | Entropi | Güç |
 | --- | --- |
@@ -144,19 +144,19 @@ Parolalar tarayıcıda değil, sunucuda üretilir. Uygulama kodu parolaları kay
 
 ## Kelime listeleri
 
-Listeler `public/word-lists/` klasöründe, her satırda bir kelime olacak şekilde durur. Tekrarlanan satırlar yüklenirken elenir.
+Listeler `public/word-lists/` klasöründe, her satırda bir kelime olacak şekilde durur. Kaynak, [TDK Güncel Türkçe Sözlük](https://sozluk.gov.tr) sitesinin arama listesidir (29 Aralık 2026). Tekrarlanan satırlar yüklenirken elenir.
 
 | Harf sayısı | Kelime |
 | --- | ---: |
-| 3 | 775 |
-| 4 | 2.109 |
-| 5 | 5.549 |
-| 6 | 5.886 |
-| 7 | 7.409 |
-| 8 | 8.051 |
-| 9 | 6.158 |
-| 10 | 5.563 |
-| **Toplam** | **41.500** |
+| 3 | 778 |
+| 4 | 2.130 |
+| 5 | 5.687 |
+| 6 | 6.302 |
+| 7 | 8.250 |
+| 8 | 9.239 |
+| 9 | 7.758 |
+| 10 | 7.615 |
+| **Toplam** | **47.759** |
 
 ## Proje yapısı
 
