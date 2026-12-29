@@ -158,6 +158,8 @@ Listeler `public/word-lists/` klasöründe, her satırda bir kelime olacak şeki
 | 10 | 7.615 |
 | **Toplam** | **47.759** |
 
+63.838 kelimelik tam liste ve listeyi oluşturan betik [turkce-kelime-listesi](https://github.com/KeremKuyucu/turkce-kelime-listesi) deposundadır.
+
 ## Proje yapısı
 
 ```text
