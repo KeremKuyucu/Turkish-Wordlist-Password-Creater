@@ -6,44 +6,18 @@ import { useTheme } from "next-themes"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/hooks/use-toast"
+import {
+  AVAILABLE_LENGTHS,
+  generatePasswords,
+  uniqueSortedLengths,
+  webRandomInt,
+  type CapitalizeMode,
+  type GeneratedPasswordItem,
+  type PasswordResult,
+  type PasswordSettings as Settings,
+} from "@/lib/password"
 import { cn } from "@/lib/utils"
-
-type CapitalizeMode = "none" | "first" | "all" | "random"
-
-interface Settings {
-  wordCount: number
-  wordLengths: number[]
-  separator: string
-  count: number
-  capitalize: CapitalizeMode
-  includeNumber: boolean
-  includeSymbol: boolean
-  excludeTurkishChars: boolean
-  allowDuplicates: boolean
-}
-
-interface GeneratedPasswordItem {
-  password: string
-  words: string[]
-  wordLengths: number[]
-  totalLength: number
-  addedNumber?: string
-  addedSymbol?: string
-}
-
-interface ApiPasswordResponse {
-  passwords: GeneratedPasswordItem[]
-  meta: {
-    count: number
-    wordCount: number
-    separator: string
-    poolSize: number
-    entropyBits: number
-    strength: "Zayıf" | "Orta" | "Güçlü" | "Çok Güçlü"
-    crackTimeEstimate: string
-    options: Omit<Settings, "wordCount" | "separator" | "count">
-  }
-}
+import { loadWordList } from "@/lib/word-lists"
 
 interface HistoryEntry {
   id: string
@@ -52,7 +26,6 @@ interface HistoryEntry {
   createdAt: string
 }
 
-const AVAILABLE_LENGTHS = [3, 4, 5, 6, 7, 8, 9, 10]
 const HISTORY_LIMIT = 12
 
 const DEFAULT_SETTINGS: Settings = {
@@ -144,7 +117,7 @@ const PRESETS: { name: string; note: string; settings: Partial<Settings> }[] = [
   },
 ]
 
-// API'deki güç eşikleriyle aynı (route.ts, getStrengthLabel)
+// lib/password.ts, getStrengthLabel ile aynı eşikler
 const STRENGTH_ZONES = [
   { label: "Zayıf", from: 0, to: 38 },
   { label: "Orta", from: 38, to: 55 },
@@ -182,7 +155,7 @@ export default function PasswordGenerator() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS)
   const [customSeparator, setCustomSeparator] = useState("")
 
-  const [response, setResponse] = useState<ApiPasswordResponse | null>(null)
+  const [response, setResponse] = useState<PasswordResult | null>(null)
   const [wordCountsByLength, setWordCountsByLength] = useState<Record<number, number>>({})
   const [isLoading, setIsLoading] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -190,7 +163,7 @@ export default function PasswordGenerator() {
   const [origin, setOrigin] = useState("")
   const [actionsVisible, setActionsVisible] = useState(true)
 
-  const requestRef = useRef<AbortController | null>(null)
+  const latestRun = useRef(0)
   const hasStarted = useRef(false)
   const actionsRef = useRef<HTMLDivElement>(null)
 
@@ -211,26 +184,16 @@ export default function PasswordGenerator() {
 
   const generate = useCallback(
     async (current: Settings) => {
-      // Yalnızca en son isteğin yanıtı ekrana yazılsın
-      requestRef.current?.abort()
-      const controller = new AbortController()
-      requestRef.current = controller
+      // Liste inerken ayar değişirse yalnızca en son üretim ekrana yazılsın
+      const run = ++latestRun.current
       setIsLoading(true)
 
       try {
-        const res = await fetch("/api/generate-password", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(current),
-          signal: controller.signal,
-        })
-        if (!res.ok) {
-          const err = await res.json().catch(() => null)
-          throw new Error(err?.error || "Parola oluşturulamadı")
-        }
-
-        const data: ApiPasswordResponse = await res.json()
-        if (controller.signal.aborted) return
+        const buckets = await Promise.all(
+          uniqueSortedLengths(current.wordLengths).map((len) => loadWordList(len, current.excludeTurkishChars)),
+        )
+        if (run !== latestRun.current) return
+        const data = generatePasswords(buckets, current, webRandomInt)
         setResponse(data)
 
         const first = data.passwords[0]
@@ -245,14 +208,14 @@ export default function PasswordGenerator() {
           setHistory((prev) => [entry, ...prev].slice(0, HISTORY_LIMIT + 1))
         }
       } catch (error) {
-        if (controller.signal.aborted) return
+        if (run !== latestRun.current) return
         toast({
           title: "Parola oluşturulamadı",
           description: error instanceof Error ? error.message : "Bağlantınızı kontrol edip yeniden deneyin.",
           variant: "destructive",
         })
       } finally {
-        if (requestRef.current === controller) setIsLoading(false)
+        if (run === latestRun.current) setIsLoading(false)
       }
     },
     [toast],
@@ -386,6 +349,7 @@ export default function PasswordGenerator() {
               Yenile
             </button>
           </div>
+          <p className="-mt-4 text-sm text-white/80">Parola cihazınızda üretilir, internete gönderilmez.</p>
         </div>
 
         <StrengthRuler meta={meta} length={primary?.totalLength} />
@@ -635,6 +599,7 @@ export default function PasswordGenerator() {
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Aynı üreticiyi kendi kodunuzdan çağırın. Örnekler yukarıdaki ayarlarınızla güncellenir.
+              API parolaları sunucuda üretir.
             </p>
             <p className="mt-4 break-all font-mono text-sm">
               <span className="font-bold text-primary">POST</span> /api/generate-password
@@ -711,7 +676,7 @@ const onKobalt =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
 
 /** Entropiyi güç eşikleri üzerinde gösterir: bir sonraki seviyeye ne kadar kaldığı görülür. */
-function StrengthRuler({ meta, length }: { meta?: ApiPasswordResponse["meta"]; length?: number }) {
+function StrengthRuler({ meta, length }: { meta?: PasswordResult["meta"]; length?: number }) {
   const bits = meta?.entropyBits ?? 0
   const current = STRENGTH_ZONES.findLast((zone) => bits >= zone.from) ?? STRENGTH_ZONES[0]
   const weak = bits < 38
@@ -883,7 +848,7 @@ function TextButton({ onClick, children }: { onClick: () => void; children: Reac
   )
 }
 
-function buildSnippets(settings: Settings, origin: string, response: ApiPasswordResponse | null) {
+function buildSnippets(settings: Settings, origin: string, response: PasswordResult | null) {
   const { count, allowDuplicates, ...rest } = settings
   const payload = {
     ...rest,

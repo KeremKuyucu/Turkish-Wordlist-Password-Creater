@@ -6,7 +6,7 @@ Türkçe kelimelerden akılda kalıcı, rastgele parolalar üreten web uygulamas
 Düzlem-Miftah-Allame-Parka-85
 ```
 
-Kelimeler TDK Güncel Türkçe Sözlük'ten alınan **47.759** kelimelik bir listeden, Node.js'in kriptografik rastgele sayı üreteciyle (`crypto.randomInt`) seçilir.
+Kelimeler TDK Güncel Türkçe Sözlük'ten alınan **47.759** kelimelik bir listeden, kriptografik rastgele sayılarla seçilir. Sitede parola tarayıcınızda üretilir ve cihazınızdan çıkmaz.
 
 **[Canlı sürümü aç](https://turkish-wordlist-password-creater.vercel.app/)**
 
@@ -140,7 +140,9 @@ Kırılma süresi, saniyede 10 milyar deneme yapan bir saldırgana göre ortalam
 
 ## Gizlilik
 
-Parolalar tarayıcıda değil, sunucuda üretilir. Uygulama kodu parolaları kaydetmez veya günlüğe yazmaz, yanıtlar da `Cache-Control: no-store` başlığıyla döner. Parolanın ağ üzerinden hiç geçmemesini istiyorsanız uygulamayı kendi bilgisayarınızda çalıştırın.
+Sitede parolalar tarayıcınızda, `crypto.getRandomValues` ile üretilir. Sunucudan yalnızca sayfa ve seçtiğiniz uzunluklardaki kelime listeleri iner, parola sunucuya gönderilmez.
+
+API ise parolayı sunucuda, Node.js'in `crypto.randomInt` işleviyle üretir ve yanıtla gönderir. Uygulama kodu parolaları kaydetmez veya günlüğe yazmaz, yanıtlar da `Cache-Control: no-store` başlığıyla döner. API'yi kullanırken parolanın internetten geçmesini istemiyorsanız uygulamayı kendi bilgisayarınızda çalıştırın.
 
 ## Kelime listeleri
 
@@ -164,7 +166,9 @@ Bu projede yalnızca 3–10 harfli kelimeler kullanılır. Daha kısa ve daha uz
 
 ```text
 app/page.tsx                         Arayüz
-app/api/generate-password/route.ts   Üretim, entropi hesabı ve doğrulama
+app/api/generate-password/route.ts   API ve parametre doğrulaması
+lib/password.ts                      Parola üretimi ve entropi hesabı (site ve API ortak)
+lib/word-lists.ts                    Kelime listelerini tarayıcıya indirme
 app/globals.css                      Renkler ve tema
 public/word-lists/                   Kelime listeleri
 components/ui/                       shadcn/ui bileşenleri
